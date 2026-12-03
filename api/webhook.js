@@ -8,24 +8,36 @@ import { tg, webhookSecret, esc } from "./_tg.js";
 
 const ID_RE = /ID:\s*(\d+)/;
 
+// ហាងថ្មី (Mini App ពិត) — អាចប្ដូរ ដោយ Environment Variable APP_URL នៅ Vercel
+const SHOP_URL = process.env.APP_URL || "https://mbakerykh.com";
+
+// សារ ដែល អតិថិជន សរសេរ/ផ្ញើ ពិតប្រាកដ (មិនមែន សារ ប្រព័ន្ធ ដូចជា write_access_allowed
+// ដែល Telegram ផ្ញើ ពេល អតិថិជន បើក Mini App លើកដំបូង)
+const CONTENT_KEYS = ["text", "photo", "document", "video", "voice", "audio", "sticker",
+  "animation", "video_note", "contact", "location", "venue"];
+const hasContent = (msg) => CONTENT_KEYS.some((k) => msg[k] !== undefined);
+
 function customerHeader(from) {
   const name = [from.first_name, from.last_name].filter(Boolean).join(" ") || "អតិថិជន";
   const user = from.username ? ` @${esc(from.username)}` : "";
   return `📩 <b>សារ ពី អតិថិជន</b>\n👤 ${esc(name)}${user}\nID: ${from.id}\n<i>↩️ Reply លើ សារនេះ ដើម្បី ឆ្លើយ ទៅ អតិថិជន</i>`;
 }
 
-async function handlePrivate(TOKEN, SHOP, msg, appUrl) {
+async function handlePrivate(TOKEN, SHOP, msg) {
   const from = msg.from || {};
   const chatId = msg.chat.id;
 
   if (msg.text && msg.text.startsWith("/start")) {
     await tg(TOKEN, "sendMessage", {
       chat_id: chatId,
-      text: "សូមស្វាគមន៍ មកកាន់ M Keto Bakery 💚\nនំ Keto គ្មាន ស្ករ។ ចុច ប៊ូតុង ខាងក្រោម ដើម្បី មើល ម៉ឺនុយ និង កុម្ម៉ង់។\n\nបន្ទាប់ពី បង់ប្រាក់ តាម KHQR សូម ផ្ញើ រូប វិក្កយបត្រ មក Chat នេះ។",
-      reply_markup: { inline_keyboard: [[{ text: "🛒 កុម្ម៉ង់នំ", web_app: { url: appUrl } }]] },
+      text: "សូមស្វាគមន៍ មកកាន់ M Bakery 💚\nនំ ធម្មតា និង នំ Keto គ្មាន ស្ករ។ ចុច ប៊ូតុង ខាងក្រោម ដើម្បី មើល នំ និង កុម្ម៉ង់។\n\nមាន សំណួរ? ផ្ញើ សារ មក Chat នេះ បាន។",
+      reply_markup: { inline_keyboard: [[{ text: "🛒 កុម្ម៉ង់នំ", web_app: { url: SHOP_URL } }]] },
     });
     return;
   }
+
+  // សារ ប្រព័ន្ធ (បើក Mini App លើកដំបូង ។ល។) → មិន បញ្ជូន ទៅ Group (កុំ ឲ្យ មាន សារ ទទេ)
+  if (!hasContent(msg)) return;
 
   const header = customerHeader(from);
   if (msg.text) {
@@ -79,11 +91,10 @@ export default async function handler(req, res) {
 
   const update = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
   const msg = update.message;
-  const appUrl = `https://${req.headers["x-forwarded-host"] || req.headers.host}`;
 
   try {
     if (msg && msg.chat) {
-      if (msg.chat.type === "private") await handlePrivate(TOKEN, SHOP, msg, appUrl);
+      if (msg.chat.type === "private") await handlePrivate(TOKEN, SHOP, msg);
       else if (String(msg.chat.id) === String(SHOP)) await handleShopReply(TOKEN, msg);
     }
   } catch (e) {
