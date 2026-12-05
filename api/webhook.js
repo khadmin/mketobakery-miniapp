@@ -76,6 +76,36 @@ async function replyEmojiIds(TOKEN, msg) {
   });
 }
 
+// ប្ដូរ /info ក្នុង អក្សរ ទៅជា footer (កែ ទីតាំង entities ឲ្យ ត្រូវ)
+// append=true: បើ គ្មាន /info ដាក់ footer ខាងចុង; append=false: គ្មាន /info → null
+const INFO_RE = /\/info\b/i;
+function insertInfo(body, entities, append) {
+  body = body || "";
+  const ents = entities || [];
+  const idx = body.search(INFO_RE);
+  if (idx === -1) {
+    if (!append) return null;
+    const prefix = body ? `${body}\n\n` : "";
+    return { text: prefix + channelFooter(), entities: [...ents, ...footerEntities(prefix.length)] };
+  }
+  const end = idx + 5;
+  const lead = idx > 0 && body[idx - 1] !== "\n" ? "\n" : "";
+  const ins = lead + channelFooter();
+  const delta = ins.length - 5;
+  const out = [];
+  for (const e of ents) {
+    const eEnd = e.offset + e.length;
+    if (eEnd <= idx) out.push(e);
+    else if (e.offset >= end) out.push({ ...e, offset: e.offset + delta });
+    else if (e.offset < idx && eEnd > end) out.push({ ...e, length: e.length + delta });
+    // entity ដែល ជាន់ /info (ឧ. bot_command) → លុប ចោល
+  }
+  return {
+    text: body.slice(0, idx) + ins + body.slice(end),
+    entities: [...out, ...footerEntities(idx + lead.length)].sort((a, b) => a.offset - b.offset),
+  };
+}
+
 async function handleChannelPost(TOKEN, post) {
   const uname = (post.chat.username || "").toLowerCase();
   if (uname !== CHANNEL) return;
@@ -89,22 +119,22 @@ async function handleChannelPost(TOKEN, post) {
   const canCaption = ["photo", "video", "document", "animation", "audio"].some((k) => post[k]);
   if (!isText && !canCaption) return; // Sticker, Poll ... មិនអាច មាន អក្សរ
 
-  const footer = channelFooter();
-  const prefix = body ? `${body}\n\n` : "";
-  const next = prefix + footer;
-  const extra = footerEntities(prefix.length);
+  // ដាក់ footer តែ Post ណា ដែល មាន /info (ប្ដូរ /info ទៅជា ព័ត៌មានហាង)
+  const r = insertInfo(body, isText ? post.entities : post.caption_entities, false);
+  if (!r) return;
+  const next = r.text;
   if (next.length > (isText ? 4096 : 1024)) return; // វែង ពេក — មិន កាត់ អក្សរ របស់ ហាង
 
   // រក្សា អក្សរ ដិត / Emoji Premium ដើម (entities) — footer នៅ ខាងចុង ដូច្នេះ ទីតាំង មិន ប្ដូរ
   if (isText) {
     await tg(TOKEN, "editMessageText", {
       chat_id: post.chat.id, message_id: post.message_id, text: next,
-      entities: [...(post.entities || []), ...extra], link_preview_options: { is_disabled: true },
+      entities: r.entities, link_preview_options: { is_disabled: true },
     });
   } else {
     await tg(TOKEN, "editMessageCaption", {
       chat_id: post.chat.id, message_id: post.message_id, caption: next,
-      caption_entities: [...(post.caption_entities || []), ...extra],
+      caption_entities: r.entities,
       show_caption_above_media: post.show_caption_above_media || undefined,
     });
   }
@@ -120,8 +150,7 @@ const CAPTION_MAX = 1024;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function withFooter(body, entities) {
-  const prefix = body ? `${body}\n\n` : "";
-  return { text: prefix + channelFooter(), entities: [...(entities || []), ...footerEntities(prefix.length)] };
+  return insertInfo(body, entities, true);
 }
 
 // យក រូប ទាំងអស់ ក្នុង Album (Telegram មិនផ្ញើ មកជាមួយគ្នា) — ប្រើ forwardMessage រួច លុប ចោល ភ្លាម
