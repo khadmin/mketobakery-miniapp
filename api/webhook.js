@@ -152,9 +152,9 @@ function mediaOf(m) {
 async function sendPostButtons(TOKEN, chatId, firstId, count) {
   await tg(TOKEN, "sendMessage", {
     chat_id: chatId,
-    text: "☝️ គំរូ Post ខាងលើ។ ចុច 📢 ដើម្បី Post ទៅ Channel M Bakery Shop",
+    text: "☝️ គំរូ Post ខាងលើ។ ចុច ↪️ ដើម្បី Forward ទៅ Channel M Bakery Shop (រក្សា Emoji Premium)",
     reply_markup: { inline_keyboard: [[
-      { text: "📢 Post ទៅ Channel", callback_data: `post:${firstId}:${count}` },
+      { text: "↪️ Forward ទៅ Channel", callback_data: `post:${firstId}:${count}` },
       { text: "❌ បោះបង់", callback_data: `cancel:${firstId}:${count}` },
     ]] },
   });
@@ -235,9 +235,10 @@ async function handleCallback(TOKEN, cq) {
     return tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "បាន បោះបង់" });
   }
   try {
-    await publishDirect(TOKEN, chatId, ids);
-    await tg(TOKEN, "editMessageText", { chat_id: chatId, message_id: cq.message.message_id, text: "✅ បាន Post ទៅ Channel M Bakery Shop ហើយ" });
-    await tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "✅ Post រួច" });
+    // Forward រក្សា Emoji Premium (Bot ផ្ញើ ឬ copy ទៅ Channel → Emoji ក្លាយ ជា ធម្មតា)
+    await tg(TOKEN, "forwardMessages", { chat_id: CHANNEL_CHAT, from_chat_id: chatId, message_ids: ids });
+    await tg(TOKEN, "editMessageText", { chat_id: chatId, message_id: cq.message.message_id, text: "✅ បាន Forward ទៅ Channel M Bakery Shop ហើយ" });
+    await tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "✅ Forward រួច" });
   } catch (e) {
     await tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "❌ Post មិនបាន", show_alert: true });
     await tg(TOKEN, "sendMessage", { chat_id: chatId, text: `❌ Post មិនបាន: ${String(e.message).slice(0, 300)}` });
