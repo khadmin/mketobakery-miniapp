@@ -37,6 +37,13 @@ const SKIP_TAG = "#noinfo";
 // Emoji Premium (មានចលនា) សម្រាប់ footer — ID តាម លំដាប់ emoji ក្នុង footer (ពីលើ ចុះក្រោម)
 // យក ID ដោយ ផ្ញើ /emojiid + footer (មាន emoji Premium) ទៅ Bot ក្នុង Chat ឯកជន
 const FOOTER_EMOJI_IDS = [
+  "5213179235996294999", // 📞
+  "5213179235996294999", // 📞
+  "5312361253610475399", // 🛒 តេលេក្រាមកម្ម៉ង
+  "5400090058030075645", // 🛒 គ្រុបអីវ៉ាន់ថ្មីៗ
+  "5416041192905265756", // 🏠
+  "5391032818111363540", // 📍
+  // 🛵 🚚 — Emoji ធម្មតា
 ];
 const EMOJI_RE = /\p{Extended_Pictographic}\uFE0F?/gu;
 
