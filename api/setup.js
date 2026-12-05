@@ -12,7 +12,7 @@ export default async function handler(req, res) {
     await tg(TOKEN, "setWebhook", {
       url,
       secret_token: webhookSecret(TOKEN),
-      allowed_updates: ["message", "channel_post"],
+      allowed_updates: ["message", "channel_post", "callback_query"],
       drop_pending_updates: true,
     });
     const info = await tg(TOKEN, "getWebhookInfo", {});
