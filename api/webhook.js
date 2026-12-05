@@ -4,6 +4,7 @@
 // • បុគ្គលិក ហាង Reply លើ សារ នោះ ក្នុង Group      → Bot ផ្ញើ ចម្លើយ ទៅ អតិថិជន វិញ
 // • អតិថិជន ចុច /start                              → Bot ស្វាគមន៍ និង បង្ហាញ ប៊ូតុង កុម្ម៉ង់
 // • ហាង Post ក្នុង Channel @mbakeryshop              → Bot បន្ថែម អាសយដ្ឋាន + លេខទូរស័ព្ទ ខាងក្រោម
+// • ម្ចាស់ហាង ផ្ញើ រូប/អក្សរ មក Bot                    → គំរូ + ប៊ូតុង Post ទៅ Channel (Emoji Premium)
 
 import { tg, webhookSecret, esc } from "./_tg.js";
 
@@ -109,6 +110,110 @@ async function handleChannelPost(TOKEN, post) {
   }
 }
 
+// ===== ម្ចាស់ហាង Post ទៅ Channel តាម Bot (រក្សា Emoji Premium) =====
+// ម្ចាស់ផ្ញើ រូប/Album/អក្សរ ទៅ Bot → Bot បង្ហាញ គំរូ (មាន footer) + ប៊ូតុង Post
+// ID Telegram របស់ម្ចាស់ (មិនមែន លេខសម្ងាត់) — បន្ថែម បាន ដោយ OWNER_IDS នៅ Vercel (ចុច /myid ដើម្បី ដឹង ID)
+const OWNER_IDS = (process.env.OWNER_IDS || "7580489624").split(",").map((x) => x.trim()).filter(Boolean);
+const isOwner = (id) => OWNER_IDS.includes(String(id));
+const CHANNEL_CHAT = "@" + CHANNEL;
+const CAPTION_MAX = 1024;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function withFooter(body, entities) {
+  const prefix = body ? `${body}\n\n` : "";
+  return { text: prefix + channelFooter(), entities: [...(entities || []), ...footerEntities(prefix.length)] };
+}
+
+// យក រូប ទាំងអស់ ក្នុង Album (Telegram មិនផ្ញើ មកជាមួយគ្នា) — ប្រើ forwardMessage រួច លុប ចោល ភ្លាម
+async function collectAlbum(TOKEN, chatId, msg) {
+  const items = [msg];
+  const grab = async (id) => {
+    try {
+      const f = await tg(TOKEN, "forwardMessage", { chat_id: chatId, from_chat_id: chatId, message_id: id, disable_notification: true });
+      tg(TOKEN, "deleteMessage", { chat_id: chatId, message_id: f.message_id }).catch(() => {});
+      return f.media_group_id === msg.media_group_id ? { ...f, message_id: id } : null;
+    } catch { return null; }
+  };
+  for (let id = msg.message_id - 1; id >= msg.message_id - 9; id--) { const m = await grab(id); if (!m) break; items.unshift(m); }
+  for (let id = msg.message_id + 1; id <= msg.message_id + 9 && items.length < 10; id++) { const m = await grab(id); if (!m) break; items.push(m); }
+  return items;
+}
+
+function mediaOf(m) {
+  if (m.photo) return { type: "photo", media: m.photo[m.photo.length - 1].file_id };
+  if (m.video) return { type: "video", media: m.video.file_id };
+  if (m.document) return { type: "document", media: m.document.file_id };
+  if (m.audio) return { type: "audio", media: m.audio.file_id };
+  return null;
+}
+
+async function sendPostButtons(TOKEN, chatId, firstId, count) {
+  await tg(TOKEN, "sendMessage", {
+    chat_id: chatId,
+    text: "☝️ គំរូ Post ខាងលើ។ ចុច 📢 ដើម្បី Post ទៅ Channel M Bakery Shop",
+    reply_markup: { inline_keyboard: [[
+      { text: "📢 Post ទៅ Channel", callback_data: `post:${firstId}:${count}` },
+      { text: "❌ បោះបង់", callback_data: `cancel:${firstId}:${count}` },
+    ]] },
+  });
+}
+
+async function handleOwnerPost(TOKEN, msg) {
+  const chatId = msg.chat.id;
+  // Album: តែ រូប ដែល មាន អក្សរ ប៉ុណ្ណោះ ជា អ្នក ដឹកនាំ (រូប ផ្សេង រំលង)
+  if (msg.media_group_id) {
+    if (!msg.caption) return;
+    await sleep(1200);
+    const items = await collectAlbum(TOKEN, chatId, msg);
+    const cap = withFooter(msg.caption, msg.caption_entities);
+    if (cap.text.length > CAPTION_MAX) return tooLong(TOKEN, chatId);
+    const media = items.map(mediaOf).filter(Boolean);
+    const first = media.findIndex((_, i) => items[i].message_id === msg.message_id);
+    const k = first >= 0 ? first : 0;
+    media[k] = { ...media[k], caption: cap.text, caption_entities: cap.entities };
+    const sent = await tg(TOKEN, "sendMediaGroup", { chat_id: chatId, media });
+    return sendPostButtons(TOKEN, chatId, sent[0].message_id, sent.length);
+  }
+  if (typeof msg.text === "string") {
+    const t = withFooter(msg.text, msg.entities);
+    if (t.text.length > 4096) return tooLong(TOKEN, chatId);
+    const sent = await tg(TOKEN, "sendMessage", { chat_id: chatId, text: t.text, entities: t.entities, link_preview_options: { is_disabled: true } });
+    return sendPostButtons(TOKEN, chatId, sent.message_id, 1);
+  }
+  if (mediaOf(msg) || msg.animation) {
+    const cap = withFooter(msg.caption || "", msg.caption_entities);
+    if (cap.text.length > CAPTION_MAX) return tooLong(TOKEN, chatId);
+    const sent = await tg(TOKEN, "copyMessage", { chat_id: chatId, from_chat_id: chatId, message_id: msg.message_id, caption: cap.text, caption_entities: cap.entities });
+    return sendPostButtons(TOKEN, chatId, sent.message_id, 1);
+  }
+  await tg(TOKEN, "sendMessage", { chat_id: chatId, text: "ប្រភេទ សារ នេះ Post តាម Bot មិនបាន ទេ (ផ្ញើ រូប វីដេអូ ឬ អក្សរ)។" });
+}
+
+async function tooLong(TOKEN, chatId) {
+  await tg(TOKEN, "sendMessage", { chat_id: chatId, text: `⚠️ អក្សរ វែង ពេក។ រួម ជាមួយ footer ត្រូវ តិច ជាង ${CAPTION_MAX} តួ (សម្រាប់ រូប)។ សូម កាត់ អក្សរ ខ្លះ។` });
+}
+
+async function handleCallback(TOKEN, cq) {
+  const [action, a, b] = String(cq.data || "").split(":");
+  const chatId = cq.message && cq.message.chat.id;
+  if (!isOwner(cq.from.id) || !chatId || !["post", "cancel"].includes(action)) {
+    return tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id });
+  }
+  const ids = Array.from({ length: Number(b) || 1 }, (_, i) => Number(a) + i);
+  if (action === "cancel") {
+    await tg(TOKEN, "deleteMessages", { chat_id: chatId, message_ids: [...ids, cq.message.message_id] }).catch(() => {});
+    return tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "បាន បោះបង់" });
+  }
+  try {
+    await tg(TOKEN, "copyMessages", { chat_id: CHANNEL_CHAT, from_chat_id: chatId, message_ids: ids });
+    await tg(TOKEN, "editMessageText", { chat_id: chatId, message_id: cq.message.message_id, text: "✅ បាន Post ទៅ Channel M Bakery Shop ហើយ" });
+    await tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "✅ Post រួច" });
+  } catch (e) {
+    await tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "❌ Post មិនបាន", show_alert: true });
+    await tg(TOKEN, "sendMessage", { chat_id: chatId, text: `❌ Post មិនបាន: ${String(e.message).slice(0, 300)}` });
+  }
+}
+
 function customerHeader(from) {
   const name = [from.first_name, from.last_name].filter(Boolean).join(" ") || "អតិថិជន";
   const user = from.username ? ` @${esc(from.username)}` : "";
@@ -121,6 +226,18 @@ async function handlePrivate(TOKEN, SHOP, msg) {
 
   if (msg.text && msg.text.startsWith("/emojiid")) {
     await replyEmojiIds(TOKEN, msg);
+    return;
+  }
+
+  if (msg.text && msg.text.startsWith("/myid")) {
+    await tg(TOKEN, "sendMessage", { chat_id: chatId, text: `ID Telegram របស់អ្នក: ${from.id}` });
+    return;
+  }
+
+  // ម្ចាស់ហាង → Post ទៅ Channel (មិន បញ្ជូន ទៅ Group ជា សារ អតិថិជន)
+  if (isOwner(from.id) && !(msg.text && msg.text.startsWith("/"))) {
+    if (!hasContent(msg)) return;
+    await handleOwnerPost(TOKEN, msg);
     return;
   }
 
@@ -191,6 +308,7 @@ export default async function handler(req, res) {
 
   try {
     if (update.channel_post && update.channel_post.chat) await handleChannelPost(TOKEN, update.channel_post);
+    if (update.callback_query) await handleCallback(TOKEN, update.callback_query);
     if (msg && msg.chat) {
       if (msg.chat.type === "private") await handlePrivate(TOKEN, SHOP, msg);
       else if (String(msg.chat.id) === String(SHOP)) await handleShopReply(TOKEN, msg);
