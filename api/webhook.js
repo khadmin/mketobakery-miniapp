@@ -3,6 +3,7 @@
 // • អតិថិជន ផ្ញើ រូប វិក្កយបត្រ KHQR ឬ សារ មក Bot  → Bot បញ្ជូន ចូល Group ហាង
 // • បុគ្គលិក ហាង Reply លើ សារ នោះ ក្នុង Group      → Bot ផ្ញើ ចម្លើយ ទៅ អតិថិជន វិញ
 // • អតិថិជន ចុច /start                              → Bot ស្វាគមន៍ និង បង្ហាញ ប៊ូតុង កុម្ម៉ង់
+// • ហាង Post ក្នុង Channel @mbakeryshop              → Bot បន្ថែម អាសយដ្ឋាន + លេខទូរស័ព្ទ ខាងក្រោម
 
 import { tg, webhookSecret, esc } from "./_tg.js";
 
@@ -17,6 +18,90 @@ const CONTENT_KEYS = ["text", "photo", "document", "video", "voice", "audio", "s
   "animation", "video_note", "contact", "location", "venue"];
 const hasContent = (msg) => CONTENT_KEYS.some((k) => msg[k] !== undefined);
 
+// ===== Channel: បន្ថែម ព័ត៌មាន ហាង ខាងក្រោម Post ដោយ ស្វ័យប្រវត្តិ =====
+// Bot ត្រូវ ជា Admin ក្នុង Channel មាន សិទ្ធិ "Edit messages of others"
+const CHANNEL = (process.env.CHANNEL_USERNAME || "mbakeryshop").replace(/^@/, "").toLowerCase();
+// អក្សរ ខាងក្រោម Post — ប្ដូរ នៅទីនេះ (ឬ ដាក់ Environment Variable SHOP_FOOTER នៅ Vercel)
+const SHOP_FOOTER = process.env.SHOP_FOOTER || [
+  "📞098888222",
+  "📞089360036",
+  "🛒តេលេក្រាមកម្ម៉ង https://t.me/mketobakerybot?startapp",
+  "🛒គ្រុបអីវ៉ាន់ថ្មីៗ https://t.me/mbakeryshop",
+  "🏠ផ្លូវ105B លំនៅដ្ឋាន អិល បឹងត្របែក២ ខណ្ឌចំការមន ជិតផ្សារបឹងត្របែក",
+  "📍ផែនទីហាង https://www.google.com/maps?q=11.5371472,104.919696",
+  "🛵ភ្នំពេញប្រើ Grab និង 🚚 ផ្ញើជូន24 ខេត្តក្រុង",
+].join("\n");
+const FOOTER_MARK = "━━━━━━━━━━";
+const SKIP_TAG = "#noinfo";
+
+// Emoji Premium (មានចលនា) សម្រាប់ footer — ID តាម លំដាប់ emoji ក្នុង footer (ពីលើ ចុះក្រោម)
+// យក ID ដោយ ផ្ញើ /emojiid + footer (មាន emoji Premium) ទៅ Bot ក្នុង Chat ឯកជន
+const FOOTER_EMOJI_IDS = [
+];
+const EMOJI_RE = /\p{Extended_Pictographic}\uFE0F?/gu;
+
+function channelFooter() {
+  return `${FOOTER_MARK}\n${SHOP_FOOTER}`;
+}
+
+// បង្កើត custom_emoji entities សម្រាប់ footer (offset គិតជា UTF-16 = String.length ក្នុង JS)
+function footerEntities(base) {
+  const footer = channelFooter();
+  const out = [];
+  let k = 0;
+  for (const m of footer.matchAll(EMOJI_RE)) {
+    const id = FOOTER_EMOJI_IDS[k++];
+    if (id) out.push({ type: "custom_emoji", offset: base + m.index, length: m[0].length, custom_emoji_id: String(id) });
+  }
+  return out;
+}
+
+// /emojiid 📞🛒 → Bot ប្រាប់ ID នៃ emoji Premium នីមួយៗ (ចម្លង អក្សរ នេះ ទៅ អ្នកសរសេរកូដ)
+async function replyEmojiIds(TOKEN, msg) {
+  const text = msg.text || "";
+  const lines = (msg.entities || [])
+    .filter((e) => e.type === "custom_emoji")
+    .map((e) => `${text.substr(e.offset, e.length)} = ${e.custom_emoji_id}`);
+  await tg(TOKEN, "sendMessage", {
+    chat_id: msg.chat.id,
+    text: lines.length ? `Emoji Premium ID:\n${lines.join("\n")}` : "មិនឃើញ Emoji Premium ទេ។ សូមវាយ /emojiid រួច ដាក់ Emoji Premium នៅ ពីក្រោយ។",
+  });
+}
+
+async function handleChannelPost(TOKEN, post) {
+  const uname = (post.chat.username || "").toLowerCase();
+  if (uname !== CHANNEL) return;
+
+  const isText = typeof post.text === "string";
+  const body = isText ? post.text : post.caption || "";
+  if (body.includes(SKIP_TAG) || body.includes(FOOTER_MARK)) return;
+  // Album (រូប ច្រើន) — បន្ថែម តែ លើ រូប ដែល មាន អក្សរ ប៉ុណ្ណោះ
+  if (post.media_group_id && !post.caption) return;
+
+  const canCaption = ["photo", "video", "document", "animation", "audio"].some((k) => post[k]);
+  if (!isText && !canCaption) return; // Sticker, Poll ... មិនអាច មាន អក្សរ
+
+  const footer = channelFooter();
+  const prefix = body ? `${body}\n\n` : "";
+  const next = prefix + footer;
+  const extra = footerEntities(prefix.length);
+  if (next.length > (isText ? 4096 : 1024)) return; // វែង ពេក — មិន កាត់ អក្សរ របស់ ហាង
+
+  // រក្សា អក្សរ ដិត / Emoji Premium ដើម (entities) — footer នៅ ខាងចុង ដូច្នេះ ទីតាំង មិន ប្ដូរ
+  if (isText) {
+    await tg(TOKEN, "editMessageText", {
+      chat_id: post.chat.id, message_id: post.message_id, text: next,
+      entities: [...(post.entities || []), ...extra], link_preview_options: { is_disabled: true },
+    });
+  } else {
+    await tg(TOKEN, "editMessageCaption", {
+      chat_id: post.chat.id, message_id: post.message_id, caption: next,
+      caption_entities: [...(post.caption_entities || []), ...extra],
+      show_caption_above_media: post.show_caption_above_media || undefined,
+    });
+  }
+}
+
 function customerHeader(from) {
   const name = [from.first_name, from.last_name].filter(Boolean).join(" ") || "អតិថិជន";
   const user = from.username ? ` @${esc(from.username)}` : "";
@@ -26,6 +111,11 @@ function customerHeader(from) {
 async function handlePrivate(TOKEN, SHOP, msg) {
   const from = msg.from || {};
   const chatId = msg.chat.id;
+
+  if (msg.text && msg.text.startsWith("/emojiid")) {
+    await replyEmojiIds(TOKEN, msg);
+    return;
+  }
 
   if (msg.text && msg.text.startsWith("/start")) {
     await tg(TOKEN, "sendMessage", {
@@ -93,6 +183,7 @@ export default async function handler(req, res) {
   const msg = update.message;
 
   try {
+    if (update.channel_post && update.channel_post.chat) await handleChannelPost(TOKEN, update.channel_post);
     if (msg && msg.chat) {
       if (msg.chat.type === "private") await handlePrivate(TOKEN, SHOP, msg);
       else if (String(msg.chat.id) === String(SHOP)) await handleShopReply(TOKEN, msg);
