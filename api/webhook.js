@@ -131,7 +131,9 @@ async function collectAlbum(TOKEN, chatId, msg) {
     try {
       const f = await tg(TOKEN, "forwardMessage", { chat_id: chatId, from_chat_id: chatId, message_id: id, disable_notification: true });
       tg(TOKEN, "deleteMessage", { chat_id: chatId, message_id: f.message_id }).catch(() => {});
-      return f.media_group_id === msg.media_group_id ? { ...f, message_id: id } : null;
+      // forward ម្ដង មួយ បាត់ media_group_id — ប្រើ ម៉ោង ផ្ញើ ដើម (Album មាន ម៉ោង ដូចគ្នា)
+      const sameAlbum = f.forward_origin && f.forward_origin.date === msg.date && mediaOf(f);
+      return sameAlbum ? { ...f, message_id: id } : null;
     } catch { return null; }
   };
   for (let id = msg.message_id - 1; id >= msg.message_id - 9; id--) { const m = await grab(id); if (!m) break; items.unshift(m); }
@@ -193,6 +195,34 @@ async function tooLong(TOKEN, chatId) {
   await tg(TOKEN, "sendMessage", { chat_id: chatId, text: `⚠️ អក្សរ វែង ពេក។ រួម ជាមួយ footer ត្រូវ តិច ជាង ${CAPTION_MAX} តួ (សម្រាប់ រូប)។ សូម កាត់ អក្សរ ខ្លះ។` });
 }
 
+// អាន សារ គំរូ (forward រួច លុប) ហើយ ផ្ញើ ផ្ទាល់ ទៅ Channel ដោយ Bot (មិនមែន copy) ដើម្បី រក្សា Emoji Premium
+async function readMessage(TOKEN, chatId, id) {
+  const f = await tg(TOKEN, "forwardMessage", { chat_id: chatId, from_chat_id: chatId, message_id: id, disable_notification: true });
+  tg(TOKEN, "deleteMessage", { chat_id: chatId, message_id: f.message_id }).catch(() => {});
+  return f;
+}
+
+async function publishDirect(TOKEN, chatId, ids) {
+  const msgs = [];
+  for (const id of ids) msgs.push(await readMessage(TOKEN, chatId, id));
+  const to = CHANNEL_CHAT;
+  if (msgs.length === 1 && typeof msgs[0].text === "string") {
+    const m = msgs[0];
+    return tg(TOKEN, "sendMessage", { chat_id: to, text: m.text, entities: m.entities || [], link_preview_options: { is_disabled: true } });
+  }
+  const media = msgs.map((m) => {
+    const x = mediaOf(m) || (m.animation ? { type: "animation", media: m.animation.file_id } : null);
+    if (x && m.caption) Object.assign(x, { caption: m.caption, caption_entities: m.caption_entities || [] });
+    return x;
+  }).filter(Boolean);
+  if (media.length === 1) {
+    const x = media[0];
+    const method = { photo: "sendPhoto", video: "sendVideo", document: "sendDocument", audio: "sendAudio", animation: "sendAnimation" }[x.type];
+    return tg(TOKEN, method, { chat_id: to, [x.type]: x.media, caption: x.caption, caption_entities: x.caption_entities });
+  }
+  return tg(TOKEN, "sendMediaGroup", { chat_id: to, media });
+}
+
 async function handleCallback(TOKEN, cq) {
   const [action, a, b] = String(cq.data || "").split(":");
   const chatId = cq.message && cq.message.chat.id;
@@ -205,7 +235,7 @@ async function handleCallback(TOKEN, cq) {
     return tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "បាន បោះបង់" });
   }
   try {
-    await tg(TOKEN, "copyMessages", { chat_id: CHANNEL_CHAT, from_chat_id: chatId, message_ids: ids });
+    await publishDirect(TOKEN, chatId, ids);
     await tg(TOKEN, "editMessageText", { chat_id: chatId, message_id: cq.message.message_id, text: "✅ បាន Post ទៅ Channel M Bakery Shop ហើយ" });
     await tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: "✅ Post រួច" });
   } catch (e) {
