@@ -319,6 +319,9 @@ async function handlePrivate(TOKEN, SHOP, msg) {
 
   // សារ ប្រព័ន្ធ (បើក Mini App លើកដំបូង ។ល។) → មិន បញ្ជូន ទៅ Group (កុំ ឲ្យ មាន សារ ទទេ)
   if (!hasContent(msg)) return;
+  // អតិថិជន ចុច "ប្រើលេខ Telegram" ពេលទូទាត់ ក្នុង Mini App → Telegram ផ្ញើ Contact ខ្លួនឯង មក Bot
+  // (មិនមែន សារ ពី អតិថិជន ទេ) → កុំ បញ្ជូន ទៅ Group
+  if (msg.contact && msg.contact.user_id === from.id) return;
 
   const header = customerHeader(from);
   if (msg.text) {
