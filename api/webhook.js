@@ -3,7 +3,7 @@
 // • អតិថិជន ផ្ញើ រូប វិក្កយបត្រ KHQR ឬ សារ មក Bot  → Bot បញ្ជូន ចូល Group ហាង
 // • បុគ្គលិក ហាង Reply លើ សារ នោះ ក្នុង Group      → Bot ផ្ញើ ចម្លើយ ទៅ អតិថិជន វិញ
 // • អតិថិជន ចុច /start                              → Bot ស្វាគមន៍ និង បង្ហាញ ប៊ូតុង កុម្ម៉ង់
-// • ហាង Post ក្នុង Channel @mbakeryshop              → Bot បន្ថែម អាសយដ្ឋាន + លេខទូរស័ព្ទ ខាងក្រោម
+// • ហាង Post ក្នុង Channel @mbakeryshop              → ប៊ូតុង "ទិញឥឡូវនេះ" + /info → ព័ត៌មានហាង
 // • ម្ចាស់ហាង ផ្ញើ រូប/អក្សរ មក Bot                    → គំរូ + ប៊ូតុង Post ទៅ Channel (Emoji Premium)
 
 import { tg, webhookSecret, esc } from "./_tg.js";
@@ -106,37 +106,44 @@ function insertInfo(body, entities, append) {
   };
 }
 
+// ប៊ូតុង ក្រោម Post ក្នុង Channel → បើក Mini App (Channel ប្រើ web_app មិនបាន ត្រូវ ប្រើ Link t.me/...?startapp)
+const BUY_TEXT = "ទិញឥឡូវនេះ 🛒";
+const BUY_URL = "https://t.me/mketobakerybot?startapp";
+const BUY_BUTTON = { inline_keyboard: [[{ text: BUY_TEXT, url: BUY_URL }]] };
+const NOBTN_TAG = "#nobtn";
+
 async function handleChannelPost(TOKEN, post) {
   const uname = (post.chat.username || "").toLowerCase();
   if (uname !== CHANNEL) return;
 
   const isText = typeof post.text === "string";
   const body = isText ? post.text : post.caption || "";
-  if (body.includes(SKIP_TAG) || body.includes(FOOTER_MARK)) return;
-  // Album (រូប ច្រើន) — បន្ថែម តែ លើ រូប ដែល មាន អក្សរ ប៉ុណ្ណោះ
-  if (post.media_group_id && !post.caption) return;
-
   const canCaption = ["photo", "video", "document", "animation", "audio"].some((k) => post[k]);
-  if (!isText && !canCaption) return; // Sticker, Poll ... មិនអាច មាន អក្សរ
+  // Telegram មិន អនុញ្ញាត ប៊ូតុង លើ Album (រូប ច្រើន) ទេ
+  const markup = post.media_group_id || body.includes(NOBTN_TAG) ? undefined : BUY_BUTTON;
 
-  // ដាក់ footer តែ Post ណា ដែល មាន /info (ប្ដូរ /info ទៅជា ព័ត៌មានហាង)
-  const r = insertInfo(body, isText ? post.entities : post.caption_entities, false);
-  if (!r) return;
-  const next = r.text;
-  if (next.length > (isText ? 4096 : 1024)) return; // វែង ពេក — មិន កាត់ អក្សរ របស់ ហាង
+  // /info → ប្ដូរ ទៅជា ព័ត៌មានហាង (Emoji ក្លាយ ជា ធម្មតា ព្រោះ Bot កែ អក្សរ)
+  const r = (isText || canCaption) && !body.includes(SKIP_TAG)
+    ? insertInfo(body, isText ? post.entities : post.caption_entities, false) : null;
+  if (r && r.text.length <= (isText ? 4096 : 1024)) {
+    if (isText) {
+      await tg(TOKEN, "editMessageText", {
+        chat_id: post.chat.id, message_id: post.message_id, text: r.text,
+        entities: r.entities, link_preview_options: { is_disabled: true }, reply_markup: markup,
+      });
+    } else {
+      await tg(TOKEN, "editMessageCaption", {
+        chat_id: post.chat.id, message_id: post.message_id, caption: r.text,
+        caption_entities: r.entities, reply_markup: markup,
+        show_caption_above_media: post.show_caption_above_media || undefined,
+      });
+    }
+    return;
+  }
 
-  // រក្សា អក្សរ ដិត / Emoji Premium ដើម (entities) — footer នៅ ខាងចុង ដូច្នេះ ទីតាំង មិន ប្ដូរ
-  if (isText) {
-    await tg(TOKEN, "editMessageText", {
-      chat_id: post.chat.id, message_id: post.message_id, text: next,
-      entities: r.entities, link_preview_options: { is_disabled: true },
-    });
-  } else {
-    await tg(TOKEN, "editMessageCaption", {
-      chat_id: post.chat.id, message_id: post.message_id, caption: next,
-      caption_entities: r.entities,
-      show_caption_above_media: post.show_caption_above_media || undefined,
-    });
+  // គ្មាន /info → បន្ថែម តែ ប៊ូតុង (មិន ប៉ះ អក្សរ → Emoji Premium នៅ ដដែល)
+  if (markup) {
+    await tg(TOKEN, "editMessageReplyMarkup", { chat_id: post.chat.id, message_id: post.message_id, reply_markup: markup });
   }
 }
 
