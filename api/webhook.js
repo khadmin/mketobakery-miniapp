@@ -18,6 +18,8 @@ const SHOP_URL = process.env.APP_URL || "https://mbakerykh.com";
 const CONTENT_KEYS = ["text", "photo", "document", "video", "voice", "audio", "sticker",
   "animation", "video_note", "contact", "location", "venue"];
 const hasContent = (msg) => CONTENT_KEYS.some((k) => msg[k] !== undefined);
+// ប្រភេទ សារ ដែល គ្មាន caption (ដាក់ ឈ្មោះ អតិថិជន ជាមួយ មិនបាន)
+const NO_CAPTION_KEYS = ["sticker", "video_note", "location", "venue", "contact", "dice"];
 
 // ===== Channel: បន្ថែម ព័ត៌មាន ហាង ខាងក្រោម Post ដោយ ស្វ័យប្រវត្តិ =====
 // Bot ត្រូវ ជា Admin ក្នុង Channel មាន សិទ្ធិ "Edit messages of others"
@@ -326,6 +328,15 @@ async function handlePrivate(TOKEN, SHOP, msg) {
   const header = customerHeader(from);
   if (msg.text) {
     await tg(TOKEN, "sendMessage", { chat_id: SHOP, text: `${header}\n\n💬 ${esc(msg.text)}`, parse_mode: "HTML" });
+  } else if (NO_CAPTION_KEYS.some((k) => msg[k] !== undefined)) {
+    // Sticker / វីដេអូរង្វង់ / ទីតាំង / Contact — Telegram មិនអនុញ្ញាត caption
+    // (copyMessage មិនបង្ហាញ error ទេ គ្រាន់តែបោះ caption ចោល → មើលទៅដូចជា Bot ផ្ញើ)
+    // → ផ្ញើ ព័ត៌មាន អតិថិជន មុន រួច ចម្លង សារ ជា Reply លើ ព័ត៌មាន នោះ
+    const info = await tg(TOKEN, "sendMessage", { chat_id: SHOP, text: header, parse_mode: "HTML" });
+    await tg(TOKEN, "copyMessage", {
+      chat_id: SHOP, from_chat_id: chatId, message_id: msg.message_id,
+      reply_parameters: { message_id: info.message_id, allow_sending_without_reply: true },
+    });
   } else {
     // រូប ឯកសារ វីដេអូ ... — ចម្លង ទៅ Group ជាមួយ ព័ត៌មាន អតិថិជន
     const caption = header + (msg.caption ? `\n\n💬 ${esc(msg.caption)}` : "");
