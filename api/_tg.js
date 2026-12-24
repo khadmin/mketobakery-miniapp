@@ -17,4 +17,9 @@ export function webhookSecret(botToken) {
   return crypto.createHash("sha256").update("webhook:" + botToken).digest("hex").slice(0, 48);
 }
 
+// ហត្ថលេខា សម្រាប់ ហៅ Firebase tgOrderAction (Firebase មាន Token Bot ដូចគ្នា → ផ្ទៀងផ្ទាត់ បាន)
+export function orderActionSign(botToken, body) {
+  return crypto.createHmac("sha256", botToken).update("order-action:" + body).digest("hex");
+}
+
 export const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

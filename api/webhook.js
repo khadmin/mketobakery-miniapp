@@ -6,7 +6,8 @@
 // • ហាង Post ក្នុង Channel @mbakeryshop              → ប៊ូតុង "ទិញឥឡូវនេះ" + /info → ព័ត៌មានហាង
 // • ម្ចាស់ហាង ផ្ញើ រូប/អក្សរ មក Bot                    → គំរូ + ប៊ូតុង Post ទៅ Channel (Emoji Premium)
 
-import { tg, webhookSecret, esc } from "./_tg.js";
+import { tg, webhookSecret, orderActionSign, esc } from "./_tg.js";
+import { sendAnswer, sendWelcome } from "./_texts.js";
 
 const ID_RE = /ID:\s*(\d+)/;
 
@@ -261,7 +262,43 @@ async function publishDirect(TOKEN, chatId, ids) {
   return tg(TOKEN, "sendMediaGroup", { chat_id: to, media });
 }
 
-async function handleCallback(TOKEN, cq) {
+// ===== ប៊ូតុង ក្រោម សារ Order ក្នុង Group ហាង =====
+// callback_data = "ord:<ស្ថានភាព>:<orderId>" → ផ្ញើ ទៅ Firebase (ប្ដូរ ស្ថានភាព + ប្រាប់ អតិថិជន + ប្ដូរ ប៊ូតុង)
+const ORDER_ACTION_URL = process.env.ORDER_ACTION_URL
+  || "https://asia-southeast1-mbakery-305a1.cloudfunctions.net/tgOrderAction";
+
+async function handleOrderButton(TOKEN, SHOP, cq) {
+  const [, status, orderId] = String(cq.data).split(":");
+  let text = "⚠️ មិន ទាន់ ដឹង លទ្ធផល។ សូម មើល ប៊ូតុង ក្រោម សារ ឬ Admin";
+  let ok = false;
+  // តែ អ្នក ក្នុង Group ហាង ប៉ុណ្ណោះ
+  if (!cq.message || String(cq.message.chat.id) !== String(SHOP)) {
+    return tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id });
+  }
+  try {
+    const body = JSON.stringify({
+      ts: Date.now(), chatId: cq.message.chat.id, orderId, status,
+      userId: cq.from.id, userName: cq.from.first_name || cq.from.username || "",
+    });
+    const r = await fetch(ORDER_ACTION_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-mb-sign": orderActionSign(TOKEN, body) },
+      body,
+      signal: AbortSignal.timeout(9000),
+    });
+    const d = await r.json().catch(() => ({}));
+    ok = d.ok === true;
+    if (d.text) text = d.text;
+    else console.error("tgOrderAction", r.status);
+  } catch (e) {
+    console.error("tgOrderAction", e);
+  }
+  // ជោគជ័យ = សារ ខ្លី ខាងលើ · បរាជ័យ = ផ្ទាំង ត្រូវ ចុច OK
+  return tg(TOKEN, "answerCallbackQuery", { callback_query_id: cq.id, text: text.slice(0, 190), show_alert: !ok });
+}
+
+async function handleCallback(TOKEN, SHOP, cq) {
+  if (String(cq.data || "").startsWith("ord:")) return handleOrderButton(TOKEN, SHOP, cq);
   const [action, a, b] = String(cq.data || "").split(":");
   const chatId = cq.message && cq.message.chat.id;
   if (!isOwner(cq.from.id) || !chatId || !["post", "cancel"].includes(action)) {
@@ -311,11 +348,7 @@ async function handlePrivate(TOKEN, SHOP, msg) {
   }
 
   if (msg.text && msg.text.startsWith("/start")) {
-    await tg(TOKEN, "sendMessage", {
-      chat_id: chatId,
-      text: "សូមស្វាគមន៍ មកកាន់ M Bakery 💚\nនំ ធម្មតា និង នំ Keto គ្មាន ស្ករ។ ចុច ប៊ូតុង ខាងក្រោម ដើម្បី មើល នំ និង កុម្ម៉ង់។\n\nមាន សំណួរ? ផ្ញើ សារ មក Chat នេះ បាន។",
-      reply_markup: { inline_keyboard: [[{ text: "🛒 កុម្ម៉ង់នំ", web_app: { url: SHOP_URL } }]] },
-    });
+    await sendWelcome(TOKEN, chatId, from.first_name || "", SHOP_URL);
     return;
   }
 
@@ -349,11 +382,11 @@ async function handlePrivate(TOKEN, SHOP, msg) {
     }
   }
 
-  const isReceipt = msg.photo || msg.document;
-  await tg(TOKEN, "sendMessage", {
-    chat_id: chatId,
-    text: isReceipt ? "✅ ហាង បាន ទទួល រូប វិក្កយបត្រ របស់អ្នក ហើយ។ អរគុណ! 💚" : "✅ ហាង បាន ទទួល សារ របស់អ្នក ហើយ នឹង ឆ្លើយ ឆាប់ៗ។",
-  }).catch(() => {});
+  // ឆ្លើយ ទៅ អតិថិជន៖ ចម្លើយ ស្វ័យប្រវត្តិ តាម ពាក្យ (កំណត់ ក្នុង Admin) ឬ "ហាង បាន ទទួល សារ"
+  // សារ នៅតែ បញ្ជូន ទៅ Group ហាង ខាងលើ ដដែល
+  await sendAnswer(TOKEN, chatId, from.first_name || "", {
+    text: msg.text, isReceipt: Boolean(msg.photo || msg.document),
+  }).catch((e) => console.error("sendAnswer", String(e)));
 }
 
 async function handleShopReply(TOKEN, msg) {
@@ -389,7 +422,7 @@ export default async function handler(req, res) {
 
   try {
     if (update.channel_post && update.channel_post.chat) await handleChannelPost(TOKEN, update.channel_post);
-    if (update.callback_query) await handleCallback(TOKEN, update.callback_query);
+    if (update.callback_query) await handleCallback(TOKEN, SHOP, update.callback_query);
     if (msg && msg.chat) {
       if (msg.chat.type === "private") await handlePrivate(TOKEN, SHOP, msg);
       else if (String(msg.chat.id) === String(SHOP)) await handleShopReply(TOKEN, msg);
